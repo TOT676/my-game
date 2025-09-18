@@ -1,0 +1,896 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <title>Puzzle + Slot - 完全版（BGM/効果音付き）</title>
+  <style>
+    :root{
+      --bg:#0b0b0c;
+      --panel:#222;
+      --accent:#2b7;
+      --muted:#bbb;
+    }
+    html,body{height:100%;margin:0;font-family:system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;}
+    body{background:var(--bg);color:#eee;display:flex;align-items:stretch;}
+    #game-container{display:flex;flex:1;gap:12px;padding:12px;box-sizing:border-box;width:100%;}
+    #phaser-root{flex:1;background:#080809;border-radius:10px;overflow:hidden;box-shadow:0 8px 30px rgba(0,0,0,0.6);}
+    #ui{width:380px;min-width:320px;}
+    .panel{background:var(--panel);padding:12px;border-radius:8px;margin-bottom:12px;}
+    h3{margin:0 0 8px 0;font-size:16px;color:#fff;}
+    button{padding:8px 12px;border-radius:8px;border:none;cursor:pointer;background:var(--accent);color:#021;font-weight:700;}
+    button.ghost{background:#444;color:#eee;}
+    .small{font-size:13px;color:var(--muted);white-space:pre-wrap;}
+    .weights,.multipliers{font-size:13px;color:#ddd;line-height:1.4;white-space:pre-wrap;}
+    .slot-grid{display:grid;grid-template-columns:repeat(5,60px);grid-template-rows:repeat(3,60px);gap:6px;justify-content:center;}
+    .slot-cell{width:60px;height:60px;display:flex;align-items:center;justify-content:center;background:#333;border-radius:8px;font-size:28px;}
+    #winAnim{position:fixed;left:50%;top:45%;transform:translate(-50%,-50%);font-size:40px;font-weight:900;color:#ffeb3b;text-shadow:0 0 10px #000;opacity:0;pointer-events:none;transition:all 0.9s cubic-bezier(.2,.9,.2,1);}    
+    @keyframes shake {0%{transform:translate(0,0)}20%{transform:translate(-6px,0)}40%{transform:translate(6px,0)}60%{transform:translate(-6px,0)}80%{transform:translate(6px,0)}100%{transform:translate(0,0)}}
+    .shake{animation:shake .42s;}
+    @keyframes scorePop {0%{transform:translate(-50%,-50%) scale(1);opacity:1}100%{transform:translate(-50%,-140%) scale(1.3);opacity:0}}
+    .score-pop{position:fixed;left:0;top:0;transform:translate(-50%,-50%);font-size:20px;font-weight:800;text-shadow:0 0 6px #000;pointer-events:none;animation:scorePop 900ms forwards;}
+    #gameOverPanel{display:none;position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);background:#111;padding:18px;border-radius:12px;z-index:60;box-shadow:0 12px 40px rgba(0,0,0,0.8);min-width:300px;}
+    #gameOverPanel h2{margin:0 0 8px 0;color:#ffd;}
+    #rankingInfo{color:#ddd;margin-top:8px;line-height:1.5;}
+    .bet-controls{margin:8px 0;display:flex;gap:6px;align-items:center;}
+    .bet-display{font-size:14px;color:#ddd;}
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/phaser@3.60.0/dist/phaser.min.js"></script>
+</head>
+<body>
+  <div id="game-container">
+    <div id="phaser-root"></div>
+    <div id="ui">
+      <div class="panel" id="puzzlePanel">
+        <h3>パズル（落下 + 連鎖）</h3>
+        <div id="moveCount">残り移動: 20</div>
+        <div id="puzzleScore" class="small">消した数: 0</div>
+        <div style="margin-top:8px;">
+          <button id="toSlotBtn" class="ghost" style="display:none;">スロットに移行</button>
+        </div>
+      </div>
+      <div class="panel" id="slotPanel" style="display:none;">
+        <h3>スロット</h3>
+        <div class="slot-grid" id="slotGridUI"></div>
+        <div class="bet-controls">
+          <div class="bet-display" id="betDisplay">ベット: 5 | 有効ライン: 5</div>
+        </div>
+        <div style="margin-top:8px;">
+          <button id="spinBtn">スピン!</button>
+        </div>
+        <div id="result" class="small" style="margin-top:8px;"></div>
+        <div id="winDetails" class="small" style="margin-top:8px;background:#1a1a2e;padding:8px;border-radius:6px;display:none;"></div>
+        <div id="slotScore" style="font-size:20px;font-weight:800;margin-top:8px;">合計スコア: 0</div>
+        <div id="slotCredits" style="font-size:16px;margin-top:6px;color:#ddd;">クレジット（残り回数）: 0</div>
+      </div>
+      <div class="panel">
+        <h3>リール確率</h3>
+        <div id="weightsInfo" class="weights">読み込み中...</div>
+      </div>
+      <div class="panel">
+        <h3>ライン倍率</h3>
+        <div id="multipliersInfo" class="multipliers">読み込み中...</div>
+      </div>
+      <div class="panel">
+        <h3>音声</h3>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button id="muteBtn" class="ghost">ミュート</button>
+          <div id="volDisplay" style="color:#ddd;font-size:13px;">音量: 80%</div>
+        </div>
+        <div class="small" style="margin-top:8px;color:#bbb">※ assets/audio/ フォルダに音声ファイルを配置してください。</div>
+      </div>
+    </div>
+  </div>
+  <div id="winAnim"></div>
+  <div id="gameOverPanel">
+    <h2>ゲーム終了</h2>
+    <div id="finalScore" style="font-weight:800;color:#ffd;"></div>
+    <h3 style="margin-top:10px;margin-bottom:6px;color:#fff;font-size:15px;">ランキング（スロットスコア・上位5）</h3>
+    <div id="rankingInfo"></div>
+    <div style="text-align:center;margin-top:12px;">
+      <button id="retryBtn">リトライ！（完全リセット）</button>
+    </div>
+  </div>
+<script>
+/*
+  BGM / SFX を使う完全版
+  - 音声ファイルは project の assets/audio/ に配置してください。
+  推奨ファイル（例）:
+    assets/audio/bgm_puzzle.mp3
+    assets/audio/bgm_slot.mp3
+    assets/audio/sfx_click.mp3
+    assets/audio/sfx_spin.mp3
+    assets/audio/sfx_reelstop.mp3
+    assets/audio/sfx_win.mp3
+    assets/audio/sfx_bomb.mp3
+*/
+const AUDIO_PATH = 'assets/audio/';
+
+const GameState = {
+  totalScore: 0,
+  credits: 0,
+  symbols: ["🍮","🔘","💵","🔮","👑","🔰","💣","🃏"],
+  reelWeights: [
+    {"🍮":5,"🔘":7,"💵":10,"🔮":13,"👑":15,"🔰":25,"💣":15,"🃏":10},
+    {"🍮":3,"🔘":10,"💵":12,"🔮":15,"👑":20,"🔰":20,"💣":10,"🃏":10},
+    {"🍮":5,"🔘":5,"💵":15,"🔮":15,"👑":15,"🔰":25,"💣":10,"🃏":10},
+    {"🍮":5,"🔘":7,"💵":10,"🔮":13,"👑":15,"🔰":25,"💣":15,"🃏":10},
+    {"🍮":4,"🔘":6,"💵":9,"🔮":12,"👑":14,"🔰":19,"💣":18,"🃏":18}
+  ],
+  paytable: {
+    "🍮":{3:20,4:50,5:200},"🔘":{3:15,4:40,5:150},"💵":{3:10,4:25,5:100},
+    "🔮":{3:8,4:20,5:80},"👑":{3:5,4:15,5:50},"🔰":{3:3,4:10,5:35},
+    "💣":{3:-10,4:-20,5:-50},"🃏":{}
+  },
+  lines: [
+    {cells:[[0,0],[0,1],[0,2],[0,3],[0,4]]},
+    {cells:[[1,0],[1,1],[1,2],[1,3],[1,4]]},
+    {cells:[[2,0],[2,1],[2,2],[2,3],[2,4]]},
+    {cells:[[0,0],[1,1],[2,2],[1,3],[0,4]]},
+    {cells:[[2,0],[1,1],[0,2],[1,3],[2,4]]}
+  ],
+  lineMultipliers: {1:1.0,2:1.0,3:1.0,4:1.5,5:1.5}
+};
+const DefaultReelWeights = JSON.parse(JSON.stringify(GameState.reelWeights));
+const DefaultLineMultipliers = JSON.parse(JSON.stringify(GameState.lineMultipliers));
+function updateWeightsUI(){
+  let html = "";
+  GameState.reelWeights.forEach((w,i)=>{
+    html += `<b>リール${i+1}</b>: `;
+    GameState.symbols.forEach(sym => { html += `${sym}=${w[sym]||0} `; });
+    html += "<br>";
+  });
+  document.getElementById("weightsInfo").innerHTML = html;
+}
+function updateMultipliersUI(){
+  let html = "";
+  for(let i=1;i<=5;i++) html += `ライン${i}: x${(GameState.lineMultipliers[i]||1).toFixed(1)}<br>`;
+  document.getElementById("multipliersInfo").innerHTML = html;
+}
+function resetReelWeights(){ GameState.reelWeights = JSON.parse(JSON.stringify(DefaultReelWeights)); updateWeightsUI(); }
+function resetLineMultipliers(){ GameState.lineMultipliers = JSON.parse(JSON.stringify(DefaultLineMultipliers)); updateMultipliersUI(); }
+function loadRanking(){
+  let ranking = [];
+  try {
+    const data = window.localStorage?.getItem?.("slotRanking");
+    if (data) ranking = JSON.parse(data);
+  } catch (e) {
+    // localStorage使用不可の場合は空配列を返す
+  }
+  return ranking;
+}
+function saveRanking(score){
+  if(typeof score !== "number" || score < 0) return; // 負の値は保存しない
+  try {
+    let ranking = loadRanking();
+    ranking.push(score);
+    ranking.sort((a,b)=>b-a);
+    ranking = ranking.slice(0,5);
+    if (window.localStorage?.setItem) {
+      window.localStorage.setItem("slotRanking", JSON.stringify(ranking));
+    }
+  } catch (e) {
+    // localStorage使用不可の場合は何もしない
+  }
+}
+function updateRankingUI(){
+  const ranking = loadRanking();
+  const el = document.getElementById("rankingInfo");
+  if(!ranking || ranking.length===0){ el.innerHTML = "まだスコアがありません"; return; }
+  el.innerHTML = ranking.map((s,i)=> `${i+1}位: ${s} 点`).join("<br>");
+}
+
+class PuzzleScene extends Phaser.Scene {
+  constructor(){ super("PuzzleScene"); }
+
+  preload(){
+    // オーディオ読み込み（存在しなければ）
+    if(!this.cache.audio.exists('bgm_puzzle')){
+      this.load.audio('bgm_puzzle', [AUDIO_PATH + 'bgm_puzzle.mp3', AUDIO_PATH + 'bgm_puzzle.ogg']);
+      this.load.audio('sfx_click', [AUDIO_PATH + 'sfx_click.mp3', AUDIO_PATH + 'sfx_click.ogg']);
+      this.load.audio('sfx_win', [AUDIO_PATH + 'sfx_win.mp3', AUDIO_PATH + 'sfx_win.ogg']);
+    }
+  }
+
+  create(){
+    resetReelWeights();
+    resetLineMultipliers();
+    this.rows = 8; this.cols = 8;
+    this.blocks = ["R","Y","G","B","P"];
+    this.colors = {R:0xff4444,Y:0xffee55,G:0x55dd55,B:0x5599ff,P:0xcc55ff};
+    this.grid = [];
+    this.blockSprites = [];
+    this.moves = 20;
+    this.score = 0;
+    this.cellSize = 48;
+    this.offsetX = 28; this.offsetY = 28;
+    for(let r=0;r<this.rows;r++){
+      this.grid[r]=[];
+      this.blockSprites[r]=[];
+      for(let c=0;c<this.cols;c++){
+        let b;
+        do{
+          b = this.blocks[Math.floor(Math.random()*this.blocks.length)];
+        } while(
+          (c>=2 && this.grid[r][c-1]===b && this.grid[r][c-2]===b) ||
+          (r>=2 && this.grid[r-1][c]===b && this.grid[r-2][c]===b)
+        );
+        this.grid[r][c] = b;
+        this.blockSprites[r][c] = null;
+      }
+    }
+    this.drawBoard(true);
+
+    // BGM 再生: 前のBGMがあれば停止して切り替え
+    GameState.audio = GameState.audio || {};
+    if(GameState.audio.currentBgm && GameState.audio.currentBgm.isPlaying) GameState.audio.currentBgm.stop();
+    if(this.cache.audio.exists('bgm_puzzle')){
+      GameState.audio.currentBgm = this.sound.add('bgm_puzzle', { loop:true, volume: 0.6 });
+      const tryPlay = () => {
+        try { if(GameState.audio.currentBgm && !GameState.audio.currentBgm.isPlaying) GameState.audio.currentBgm.play(); } catch(e){}
+        window.removeEventListener('pointerdown', tryPlay);
+      };
+      window.addEventListener('pointerdown', tryPlay);
+      try { GameState.audio.currentBgm.play(); } catch(e){}
+    }
+
+    this.input.on("gameobjectdown",(pointer,obj)=>{
+      if(!this.animating){
+        if(!this.first){ 
+          this.first = obj;
+          obj.setStrokeStyle(4, 0xffff00);
+        }else{
+          const a = this.first.getData("pos"), b = obj.getData("pos");
+          const manh = Math.abs(a.r-b.r) + Math.abs(a.c-b.c);
+          if(manh === 1 && this.moves > 0){
+            this.swap(a,b);
+          }
+          this.first.setStrokeStyle(2,0x000000);
+          this.first = null;
+        }
+      }
+    });
+    document.getElementById("toSlotBtn").onclick = ()=>{
+      GameState.credits = this.score;
+      GameState.totalScore = 0;
+      this.scene.start("SlotScene");
+      document.getElementById("puzzlePanel").style.display = "none";
+      document.getElementById("slotPanel").style.display = "block";
+      updateWeightsUI(); updateMultipliersUI();
+    };
+    document.getElementById("moveCount").textContent = "残り移動: " + this.moves;
+    document.getElementById("puzzleScore").textContent = "消した数: " + this.score;
+    updateWeightsUI(); updateMultipliersUI();
+    this.animating = false;
+  }
+
+  drawBoard(init=false){
+    for(let r=0;r<this.rows;r++){
+      for(let c=0;c<this.cols;c++){
+        const key = this.grid[r][c];
+        if(init || !this.blockSprites[r][c]){
+          if(this.blockSprites[r][c]) this.blockSprites[r][c].destroy();
+          if(key){
+            const color = this.colors[key] || 0x666666;
+            const rect = this.add.rectangle(
+              this.offsetX + c*this.cellSize, 
+              this.offsetY - this.cellSize*2,
+              this.cellSize-4,this.cellSize-4,color
+            ).setOrigin(0).setInteractive();
+            rect.setStrokeStyle(2,0x000000);
+            rect.setData("pos",{r,c});
+            this.blockSprites[r][c] = rect;
+            this.tweens.add({
+              targets: rect,
+              y: this.offsetY + r*this.cellSize,
+              duration: 220,
+              ease: 'Bounce'
+            });
+          } else {
+            this.blockSprites[r][c] = null;
+          }
+        } else if(this.blockSprites[r][c]) {
+          const rect = this.blockSprites[r][c];
+          this.tweens.add({
+            targets: rect,
+            x: this.offsetX + c*this.cellSize,
+            y: this.offsetY + r*this.cellSize,
+            duration: 150,
+            ease: 'Quad.easeIn'
+          });
+          rect.fillColor = this.colors[key] || 0x666666;
+          rect.setData("pos",{r,c});
+        }
+      }
+    }
+    document.getElementById("puzzleScore").textContent = "消した数: " + this.score;
+  }
+
+  swap(a,b){
+    if(this.moves <= 0 || this.animating) return;
+    this.animating = true;
+    const spriteA = this.blockSprites[a.r][a.c];
+    const spriteB = this.blockSprites[b.r][b.c];
+    if(spriteA && spriteB){
+      this.tweens.add({
+        targets: spriteA,
+        x: this.offsetX + b.c*this.cellSize,
+        y: this.offsetY + b.r*this.cellSize,
+        duration: 120,
+        ease: 'Quad.easeInOut'
+      });
+      this.tweens.add({
+        targets: spriteB,
+        x: this.offsetX + a.c*this.cellSize,
+        y: this.offsetY + a.r*this.cellSize,
+        duration: 120,
+        ease: 'Quad.easeInOut'
+      });
+    }
+    [this.grid[a.r][a.c], this.grid[b.r][b.c]] = [this.grid[b.r][b.c], this.grid[a.r][a.c]];
+    [this.blockSprites[a.r][a.c], this.blockSprites[b.r][b.c]] = [this.blockSprites[b.r][b.c], this.blockSprites[a.r][a.c]];
+    setTimeout(()=>{
+      if(this.checkHasMatch()){
+        this.moves--;
+        document.getElementById("moveCount").textContent = "残り移動: " + this.moves;
+        const el = document.getElementById("moveCount");
+        el.animate([{transform:"scale(1)", color:"#ddd"},{transform:"scale(1.25)", color:"#ff6666"},{transform:"scale(1)", color:"#ddd"}], {duration:520, easing:"ease-out"});
+        this.resolveMatches();
+        if(this.moves <= 0){
+          document.getElementById("toSlotBtn").style.display = "inline-block";
+        }
+      } else {
+        [this.grid[a.r][a.c], this.grid[b.r][b.c]] = [this.grid[b.r][b.c], this.grid[a.r][a.c]];
+        [this.blockSprites[a.r][a.c], this.blockSprites[b.r][b.c]] = [this.blockSprites[b.r][b.c], this.blockSprites[a.r][a.c]];
+        let doneCount = 0;
+        const onTweenComplete = () => {
+          doneCount++;
+          if(doneCount === 2){
+            this.animating = false;
+            this.drawBoard();
+          }
+        };
+        this.tweens.add({
+          targets: spriteA,
+          x: this.offsetX + a.c*this.cellSize,
+          y: this.offsetY + a.r*this.cellSize,
+          duration: 120,
+          ease: 'Quad.easeInOut',
+          onComplete: onTweenComplete
+        });
+        this.tweens.add({
+          targets: spriteB,
+          x: this.offsetX + b.c*this.cellSize,
+          y: this.offsetY + b.r*this.cellSize,
+          duration: 120,
+          ease: 'Quad.easeInOut',
+          onComplete: onTweenComplete
+        });
+      }
+    }, 130);
+  }
+
+  checkHasMatch(){
+    for(let r=0;r<this.rows;r++){
+      for(let c=0;c<this.cols-2;c++){
+        const b = this.grid[r][c];
+        if(b && b === this.grid[r][c+1] && b === this.grid[r][c+2]) return true;
+      }
+    }
+    for(let c=0;c<this.cols;c++){
+      for(let r=0;r<this.rows-2;r++){
+        const b = this.grid[r][c];
+        if(b && b === this.grid[r+1][c] && b === this.grid[r+2][c]) return true;
+      }
+    }
+    return false;
+  }
+
+  getConnectedGroups(remove, grid) {
+    const visited = Array.from({length: remove.length}, ()=>Array(remove[0].length).fill(false));
+    const groups = [];
+    const drc = [[1,0],[0,1],[-1,0],[0,-1]];
+    for(let r=0;r<remove.length;r++) for(let c=0;c<remove[0].length;c++) {
+      if(remove[r][c] && !visited[r][c]) {
+        const color = grid[r][c];
+        const stack = [[r,c]];
+        const group = [];
+        visited[r][c] = true;
+        while(stack.length) {
+          const [rr,cc] = stack.pop();
+          group.push([rr,cc]);
+          for(const [dr,dc] of drc) {
+            const nr = rr+dr, nc = cc+dc;
+            if(nr>=0&&nr<remove.length&&nc>=0&&nc<remove[0].length
+              &&remove[nr][nc]&&!visited[nr][nc]&&grid[nr][nc]===color){
+              stack.push([nr,nc]);
+              visited[nr][nc]=true;
+            }
+          }
+        }
+        if(group.length>=5){
+          groups.push({color, cells: group});
+        }
+      }
+    }
+    return groups;
+  }
+
+  resolveMatches(){
+    this.animating = true;
+    let found = false;
+    const remove = Array.from({length:this.rows}, ()=> Array(this.cols).fill(false));
+    const bigMatches = [];
+    // 横チェック
+    for(let r=0;r<this.rows;r++){
+      for(let c=0;c<this.cols-2;c++){
+        const b = this.grid[r][c];
+        if(b && b === this.grid[r][c+1] && b === this.grid[r][c+2]){
+          found = true;
+          let cc = c;
+          while(cc < this.cols && this.grid[r][cc] === b) cc++;
+          const length = cc - c;
+          const centerX = this.offsetX + ((c + cc - 1)/2) * this.cellSize;
+          const centerY = this.offsetY + r * this.cellSize;
+          const colorMap = {R:"#ff4444", Y:"#ffeb3b", G:"#4caf50", B:"#2196f3", P:"#9c27b0"};
+          showPuzzleScorePopup("+"+length, centerX, centerY, colorMap[b] || "#fff");
+          if(length === 4){
+            this.applyLineBonus(b);
+          } else if(length >= 5){
+            bigMatches.push({color: b, type: "line"});
+          }
+          for(let k=c;k<cc;k++) remove[r][k] = true;
+          c = cc - 1;
+        }
+      }
+    }
+    // 縦チェック
+    for(let c=0;c<this.cols;c++){
+      for(let r=0;r<this.rows-2;r++){
+        const b = this.grid[r][c];
+        if(b && b === this.grid[r+1][c] && b === this.grid[r+2][c]){
+          found = true;
+          let rr = r;
+          while(rr < this.rows && this.grid[rr][c] === b) rr++;
+          const length = rr - r;
+          const centerX = this.offsetX + c * this.cellSize;
+          const centerY = this.offsetY + ((r + rr - 1)/2) * this.cellSize;
+          const colorMap = {R:"#ff4444", Y:"#ffeb3b", G:"#4caf50", B:"#2196f3", P:"#9c27b0"};
+          showPuzzleScorePopup("+"+length, centerX, centerY, colorMap[b] || "#fff");
+          if(length === 4){
+            this.applyReelBonus(b);
+          } else if(length >= 5){
+            bigMatches.push({color: b, type: "reel"});
+          }
+          for(let k=r;k<rr;k++) remove[k][c] = true;
+          r = rr - 1;
+        }
+      }
+    }
+    // L字/T字グループ
+    const groups = this.getConnectedGroups(remove, this.grid);
+    groups.forEach(g=>{
+      if(g.cells.length >= 5){
+        const already = bigMatches.find(b => b.color === g.color);
+        if(!already){
+          this.applyLineBonus(g.color);
+          this.applyReelBonus(g.color);
+          g.cells.forEach(([gr, gc]) => {
+            remove[gr][gc] = true;
+          });
+          found = true;
+        }
+      }
+    });
+    // bigMatches
+    bigMatches.forEach(m=>{
+      if(m.type === "line") this.applyLineBonus(m.color);
+      if(m.type === "reel") this.applyReelBonus(m.color);
+    });
+    // 消去・落下
+    if(found){
+      let removed = 0;
+      for(let r=0;r<this.rows;r++){
+        for(let c=0;c<this.cols;c++){
+          if(remove[r][c] && this.blockSprites[r][c]){
+            this.tweens.add({
+              targets: this.blockSprites[r][c],
+              alpha: 0,
+              scaleX: 0.3,
+              scaleY: 0.3,
+              duration: 180,
+              onComplete: ()=>{
+                this.blockSprites[r][c].destroy();
+                this.blockSprites[r][c] = null;
+              }
+            });
+            this.grid[r][c] = null;
+            removed++;
+          }
+        }
+      }
+      this.score += removed;
+      document.getElementById("puzzleScore").textContent = "消した数: " + this.score;
+      setTimeout(()=>{
+        this.applyGravityWithFallingBlocks(()=>{
+          setTimeout(()=>{
+            this.drawBoard();
+            setTimeout(()=>{ this.resolveMatches(); }, 80);
+          }, 220);
+        });
+      }, 200);
+    } else {
+      this.drawBoard();
+      this.animating = false;
+    }
+  }
+
+  applyGravityWithFallingBlocks(callback){
+    const newGrid = Array.from({length:this.rows}, ()=> Array(this.cols).fill(null));
+    const moves = [];
+    
+    for(let c=0; c<this.cols; c++){
+      let pointer = this.rows - 1; // 下から順に埋めていく
+      for(let r=this.rows-1; r>=0; r--){
+        if(this.grid[r][c]){
+          newGrid[pointer][c] = this.grid[r][c];
+          if(pointer !== r){
+            moves.push({
+              sprite: this.blockSprites[r][c],
+              from: {r:r,c:c},
+              to: {r:pointer,c:c}
+            });
+            this.blockSprites[pointer][c] = this.blockSprites[r][c];
+            this.blockSprites[r][c] = null;
+          } else {
+            this.blockSprites[pointer][c] = this.blockSprites[r][c];
+          }
+          pointer--;
+        }
+      }
+      while(pointer >= 0){
+        const b = this.blocks[Math.floor(Math.random()*this.blocks.length)];
+        newGrid[pointer][c] = b;
+        const color = this.colors[b] || 0x666666;
+        const rect = this.add.rectangle(
+          this.offsetX + c*this.cellSize,
+          this.offsetY - this.cellSize*2,
+          this.cellSize-4,this.cellSize-4,color
+        ).setOrigin(0).setInteractive();
+        rect.setStrokeStyle(2,0x000000);
+        rect.setData("pos", {r:pointer,c:c});
+        this.blockSprites[pointer][c] = rect;
+        moves.push({
+          sprite: rect,
+          from: {r:-1,c:c},
+          to: {r:pointer,c:c}
+        });
+        pointer--;
+      }
+    }
+    this.grid = newGrid;
+    let animCount = moves.length;
+    if(animCount === 0){
+      if(callback) callback();
+      return;
+    }
+    moves.forEach(move=>{
+      this.tweens.add({
+        targets: move.sprite,
+        x: this.offsetX + move.to.c*this.cellSize,
+        y: this.offsetY + move.to.r*this.cellSize,
+        duration: 180 + 60*(move.to.r - (move.from.r >= 0 ? move.from.r : -1)),
+        ease: 'Cubic.easeIn',
+        onComplete: ()=>{
+          move.sprite.setData("pos", move.to);
+          animCount--;
+          if(animCount === 0 && callback) callback();
+        }
+      });
+    });
+  }
+
+  applyLineBonus(blockType){
+    const map = {R:1,Y:2,G:3,B:4,P:5};
+    const idx = map[blockType];
+    if(idx){
+      GameState.lineMultipliers[idx] = (GameState.lineMultipliers[idx] || 1.0) + 0.5;
+      updateMultipliersUI();
+    }
+  }
+  applyReelBonus(blockType){
+    const map = {R:0,Y:1,G:2,B:3,P:4};
+    const idx = map[blockType];
+    if(idx !== undefined){
+      const rw = GameState.reelWeights[idx];
+      rw["💣"] = Math.max(0,(rw["💣"]||0) - 1);
+      rw["🃏"] = (rw["🃏"]||0) + 1;
+      updateWeightsUI();
+    }
+  }
+}
+
+function getCanvasOffset(){
+  const root = document.getElementById("phaser-root");
+  const rect = root.getBoundingClientRect();
+  return {left: rect.left + window.scrollX, top: rect.top + window.scrollY};
+}
+function showPuzzleScorePopup(text, worldX, worldY, color){
+  const off = getCanvasOffset();
+  const x = off.left + worldX +  (0);
+  const y = off.top + worldY +  (0);
+  const div = document.createElement("div");
+  div.className = "score-pop";
+  div.textContent = text;
+  div.style.left = x + "px";
+  div.style.top = y + "px";
+  div.style.color = color || "#fff";
+  document.body.appendChild(div);
+  setTimeout(()=> div.remove(), 1000);
+}
+
+class SlotScene extends Phaser.Scene {
+  constructor(){ super("SlotScene"); }
+
+  preload(){
+    if(!this.cache.audio.exists('bgm_slot')){
+      this.load.audio('bgm_slot', [AUDIO_PATH + 'bgm_slot.mp3', AUDIO_PATH + 'bgm_slot.ogg']);
+      this.load.audio('sfx_spin', [AUDIO_PATH + 'sfx_spin.mp3', AUDIO_PATH + 'sfx_spin.ogg']);
+      this.load.audio('sfx_reelstop', [AUDIO_PATH + 'sfx_reelstop.mp3', AUDIO_PATH + 'sfx_reelstop.ogg']);
+      this.load.audio('sfx_bomb', [AUDIO_PATH + 'sfx_bomb.mp3', AUDIO_PATH + 'sfx_bomb.ogg']);
+      // sfx_click / sfx_win は PuzzleScene 側でロード済みの可能性あり
+    }
+  }
+
+  create(){
+    this.rows = 3; this.cols = 5;
+    this.slotGrid = [];
+    this.spinning = false; // スピン状態フラグを初期化
+    this.activeLines = 5; // デフォルトの有効ライン数
+    
+    const gridEl = document.getElementById("slotGridUI");
+    gridEl.innerHTML = "";
+    for(let i=0;i<15;i++){
+      const d = document.createElement("div");
+      d.className = "slot-cell";
+      gridEl.appendChild(d);
+    }
+
+    // BGM 切り替え
+    GameState.audio = GameState.audio || {};
+    if(GameState.audio.currentBgm && GameState.audio.currentBgm.isPlaying) GameState.audio.currentBgm.stop();
+    if(this.cache.audio.exists('bgm_slot')){
+      GameState.audio.currentBgm = this.sound.add('bgm_slot', { loop:true, volume: 0.5 });
+      const tryPlay = () => {
+        try { if(GameState.audio.currentBgm && !GameState.audio.currentBgm.isPlaying) GameState.audio.currentBgm.play(); } catch(e){}
+        window.removeEventListener('pointerdown', tryPlay);
+      };
+      window.addEventListener('pointerdown', tryPlay);
+      try { GameState.audio.currentBgm.play(); } catch(e){}
+    }
+
+    // ミュート / 音量表示
+    const muteBtn = document.getElementById('muteBtn');
+    const volDisplay = document.getElementById('volDisplay');
+    if(muteBtn){
+      muteBtn.onclick = () => {
+        game.sound.mute = !game.sound.mute;
+        muteBtn.textContent = game.sound.mute ? 'ミュート中' : 'ミュート';
+      };
+    }
+    game.sound.volume = 0.8;
+    if(volDisplay) volDisplay.textContent = `音量: ${Math.round(game.sound.volume * 100)}%`;
+
+    // スピンボタン（SFX を鳴らしてから spin を呼ぶ）
+    document.getElementById("spinBtn").onclick = () => {
+      if(this.sound && this.cache.audio.exists('sfx_click')) this.sound.play('sfx_click', { volume: 0.8 });
+      if(this.sound && this.cache.audio.exists('sfx_spin')) this.sound.play('sfx_spin');
+      this.spin();
+    };
+
+    this.generate();
+    this.updateUI();
+  }
+
+  randomSymbol(col){
+    const weights = GameState.reelWeights[col];
+    let total = 0;
+    GameState.symbols.forEach(s=> total += (weights[s]||0));
+    let rnd = Math.random()*total;
+    for(const s of GameState.symbols){
+      const w = (weights[s]||0);
+      if(rnd < w) return s;
+      rnd -= w;
+    }
+    return GameState.symbols[0];
+  }
+
+  generate(){
+    this.slotGrid = [];
+    for(let r=0;r<this.rows;r++){
+      this.slotGrid[r] = [];
+      for(let c=0;c<this.cols;c++) this.slotGrid[r][c] = this.randomSymbol(c);
+    }
+    this.render();
+  }
+
+  render(){
+    const cells = document.querySelectorAll("#slotGridUI .slot-cell");
+    for(let r=0;r<this.rows;r++){
+      for(let c=0;c<this.cols;c++){
+        cells[r*5 + c].textContent = this.slotGrid[r][c];
+      }
+    }
+  }
+
+  spin(){
+    console.log("スピン開始 - spinning:", this.spinning, "credits:", GameState.credits); 
+    if(this.spinning) { console.log("スピン中のため無効"); return; }
+    let bet = Math.min(GameState.credits, 5);
+    if(bet <= 0) { console.log("クレジット不足:", GameState.credits); showGameOverPanelIfNeeded(); return; }
+    GameState.credits -= bet;
+    this.activeLines = bet;
+    this.updateUI();
+    this.spinning = true;
+    const totalSteps = 10;
+    let completedReels = 0;
+    for(let c=0;c<this.cols;c++){
+      for(let step=0; step < totalSteps + c*3; step++){
+        this.time.delayedCall(step*35, ()=>{
+          for(let r=0;r<this.rows;r++){
+            this.slotGrid[r][c] = GameState.symbols[Math.floor(Math.random()*GameState.symbols.length)];
+          }
+          this.render();
+        });
+      }
+      this.time.delayedCall((totalSteps + c*3)*35 + 60, ()=>{
+        for(let r=0;r<this.rows;r++) this.slotGrid[r][c] = this.randomSymbol(c);
+        this.render();
+        if(this.sound && this.cache.audio.exists('sfx_reelstop')) this.sound.play('sfx_reelstop');
+        completedReels++;
+        if(completedReels === this.cols){
+          this.time.delayedCall(120, ()=> {
+            try {
+              this.checkLines();
+              this.spinning = false;
+              this.updateUI();
+              showGameOverPanelIfNeeded();
+            } catch(error) {
+              console.error("結果判定中にエラー:", error);
+              this.spinning = false;
+              this.updateUI();
+            }
+          });
+        }
+      });
+    }
+  }
+
+  weightedRandom(weight){
+    let sum=0; for(let k in weight) sum += weight[k];
+    let r = Math.random() * sum;
+    for(let k in weight){ r -= weight[k]; if(r <= 0) return k; }
+    return GameState.symbols[0];
+  }
+
+  checkLines(){
+    const result = [];
+    for(let c=0;c<5;c++){ result[c] = []; for(let r=0;r<3;r++) result[c][r] = this.slotGrid[r][c]; }
+    let totalWin = 0; const msgs = []; const winDetails = [];
+    const linesToCheck = Math.min(this.activeLines || 5, GameState.lines.length);
+    let hasBombExplosion = false; const allLineResults = [];
+    for(let i = 0; i < linesToCheck; i++){
+      const line = GameState.lines[i];
+      const syms = line.cells.map(([row,col])=> result[col][row]);
+      const winInfo = this.evaluateLineDetailed(syms, GameState.paytable, i + 1);
+      allLineResults.push({ lineIndex: i, syms: syms, winInfo: winInfo });
+      if(winInfo.bombExplosion || winInfo.symbol === "💣爆発") hasBombExplosion = true;
+    }
+    if(hasBombExplosion){
+      for(const lineResult of allLineResults){
+        const i = lineResult.lineIndex; const winInfo = lineResult.winInfo;
+        if(winInfo.bombExplosion || winInfo.symbol === "💣爆発"){
+          const lineMultiplier = GameState.lineMultipliers[i+1] || 1;
+          const finalPayout = winInfo.payout * lineMultiplier;
+          totalWin += finalPayout; msgs.push(`ライン${i+1}: ${finalPayout}`);
+          if(winInfo.symbol === "💣爆発"){ winDetails.push(`💥 ライン${i+1}: 爆弾が爆発！全ラインの他の当たりを無効化`); winInfo.details.forEach(detail=> winDetails.push(`  └ 💣爆弾 x${detail.count}個 = ${detail.payout}`)); if(lineMultiplier>1) winDetails[winDetails.length - winInfo.details.length - 1] += ` x${lineMultiplier.toFixed(1)}倍 = ${finalPayout}`; }
+          else { winDetails.push(`💥 ライン${i+1}: 💣爆弾 x${winInfo.count}個 → 全ライン爆発効果発動！`); winDetails.push(`  └ 基本配当${winInfo.payout}${lineMultiplier > 1 ? ` x${lineMultiplier.toFixed(1)}倍 = ${finalPayout}` : ''}`); }
+        }
+      }
+      if(winDetails.length>0) winDetails.unshift(`🚨 【爆発効果発動】 💣が揃ったため、全ラインの他のシンボルの当たりが無効化されました！`);
+    } else {
+      for(const lineResult of allLineResults){
+        const i = lineResult.lineIndex; const winInfo = lineResult.winInfo;
+        if(winInfo.payout !== 0){
+          const lineMultiplier = GameState.lineMultipliers[i+1] || 1;
+          const finalPayout = winInfo.payout * lineMultiplier;
+          totalWin += finalPayout; msgs.push(`ライン${i+1}: ${finalPayout}`);
+          if(winInfo.symbol === "複数当たり"){ winDetails.push(`🎯 ライン${i+1}: 複数当たり! 合計配当${winInfo.payout}`); winInfo.details.forEach(detail=> { const symbolDisplay = detail.symbol === "💣" ? "💣爆弾" : detail.symbol; winDetails.push(`  └ ${symbolDisplay} x${detail.count}個 = ${detail.payout}`); }); if(lineMultiplier>1) winDetails[winDetails.length - winInfo.details.length - 1] += ` x${lineMultiplier.toFixed(1)}倍 = ${finalPayout}`; }
+          else { const symbolDisplay = winInfo.symbol === "💣" ? "💣爆弾" : winInfo.symbol; let detailText = `🎯 ライン${i+1}: ${symbolDisplay} x${winInfo.count}個`; detailText += ` → 基本配当${winInfo.payout}`; if(lineMultiplier>1) detailText += ` x${lineMultiplier.toFixed(1)}倍 = ${finalPayout}`; winDetails.push(detailText); }
+        }
+      }
+    }
+    // 最終的なスコア調整と音声
+    const previousScore = GameState.totalScore;
+    GameState.totalScore += totalWin;
+    if(GameState.totalScore < 0){ GameState.totalScore = 0; totalWin = -previousScore; }
+    if(totalWin > 0 || hasBombExplosion){
+      if(totalWin > 0){ if(this.sound && this.cache.audio.exists('sfx_win')) this.sound.play('sfx_win'); showWinAnimation(totalWin); }
+      else { if(this.sound && this.cache.audio.exists('sfx_bomb')) this.sound.play('sfx_bomb'); showBombAnimation(totalWin); }
+      const detailsEl = document.getElementById("winDetails"); detailsEl.style.display = "block"; let detailHTML;
+      if(hasBombExplosion && totalWin <= 0){ const actualLoss = Math.abs(totalWin); detailHTML = `<div style="color:#FF6B6B;font-weight:bold;margin-bottom:6px;">💥 爆発！${actualLoss > 0 ? ` 損失: ${actualLoss}` : ''}</div>`; }
+      else if(totalWin > 0){ detailHTML = `<div style="color:#4CAF50;font-weight:bold;margin-bottom:6px;">🎉 当たり！ 総配当: ${totalWin}</div>`; }
+      else { detailHTML = `<div style="color:#FF6B6B;font-weight:bold;margin-bottom:6px;">💥 爆発！ 配当なし</div>`; }
+      detailHTML += winDetails.join("<br>"); detailsEl.innerHTML = detailHTML;
+    } else { showLoseAnimation(); document.getElementById("winDetails").style.display = "none"; }
+    document.getElementById("result").textContent = msgs.length ? msgs.join(" | ") : "ハズレ...";
+  }
+
+  evaluateLineDetailed(syms, paytable, lineNum){
+    let allResults = []; let bombResults = [];
+    for(let start = 0; start < syms.length - 2; start++){
+      let bombCount = 0; let positions = [];
+      for(let i = start; i < syms.length; i++){
+        const s = syms[i]; if(s === "💣" || s === "🃏") { bombCount++; positions.push(i); } else break;
+      }
+      if(bombCount >= 3 && paytable["💣"]) { const val = paytable["💣"][bombCount] || paytable["💣"][Math.min(bombCount,5)] || 0; if(val !== 0){ const bombResult = { symbol: "💣", count: bombCount, payout: val, positions: positions.slice(), startPos: start, endPos: start + bombCount -1 }; bombResults.push(bombResult); allResults.push(bombResult); } }
+    }
+    if(bombResults.length > 0){ const filteredBombResults = []; for(let i=0;i<bombResults.length;i++){ const current=bombResults[i]; let shouldInclude=true; for(let j=0;j<bombResults.length;j++){ if(i===j) continue; const other=bombResults[j]; if(current.startPos >= other.startPos && current.endPos <= other.endPos && current.count < other.count){ shouldInclude=false; break; } } if(shouldInclude) filteredBombResults.push(current); }
+      if(filteredBombResults.length>1){ const totalPayout = filteredBombResults.reduce((sum,r)=>sum+r.payout,0); return { symbol: "💣爆発", count: filteredBombResults.length, payout: totalPayout, positions: [], details: filteredBombResults, bombExplosion:true }; }
+      else if(filteredBombResults.length===1) return { ...filteredBombResults[0], bombExplosion:true };
+    }
+    for(const testSymbol of GameState.symbols){ if(testSymbol === "💣" || testSymbol === "🃏") continue; for(let start=0; start<syms.length - 2; start++){ let count=0; let positions=[]; let foundTargetSymbol=false; for(let i=start;i<syms.length;i++){ const s = syms[i]; if(s === "💣") break; if(s === testSymbol){ count++; positions.push(i); foundTargetSymbol=true; } else if(s === "🃏"){ count++; positions.push(i); } else break; } if(foundTargetSymbol && count>=3 && paytable[testSymbol]){ const table = paytable[testSymbol]; let val=0; if(count>=5) val = table[5]||0; else if(count>=4) val = table[4]||0; else if(count>=3) val = table[3]||0; if(val>0) allResults.push({ symbol:testSymbol, count:count, payout:val, positions:positions.slice(), startPos:start, endPos:start+count-1 }); } } }
+    const wildCount = syms.filter(s=>s==="🃏").length; if(wildCount>=3 && allResults.length===0){ let consecutiveWilds=0; let positions=[]; for(let i=0;i<syms.length;i++){ if(syms[i]==="🃏"){ consecutiveWilds++; positions.push(i); } else break; } if(consecutiveWilds>=3){ const wildSymbol = "🍮"; if(paytable[wildSymbol]){ const table = paytable[wildSymbol]; let val=0; if(consecutiveWilds>=5) val = table[5]||0; else if(consecutiveWilds>=4) val = table[4]||0; else if(consecutiveWilds>=3) val = table[3]||0; if(val>0) allResults.push({ symbol:wildSymbol, count:consecutiveWilds, payout:val, positions:positions, startPos:0, endPos:consecutiveWilds-1 }); } } }
+    const filteredResults = []; for(let i=0;i<allResults.length;i++){ const current = allResults[i]; let shouldInclude=true; for(let j=0;j<allResults.length;j++){ if(i===j) continue; const other = allResults[j]; if(current.symbol===other.symbol && current.startPos>=other.startPos && current.endPos<=other.endPos && current.count < other.count){ shouldInclude=false; break; } } if(shouldInclude) filteredResults.push(current); }
+    filteredResults.sort((a,b)=>{ if(b.payout !== a.payout) return b.payout - a.payout; return a.startPos - b.startPos; });
+    if(filteredResults.length>1){ const totalPayout = filteredResults.reduce((sum,r)=>sum+r.payout,0); return { symbol:"複数当たり", count:filteredResults.length, payout:totalPayout, positions:[], details:filteredResults }; }
+    else if(filteredResults.length===1) return filteredResults[0];
+    return {symbol:null, count:0, payout:0, positions:[]};
+  }
+
+  evaluateLine(syms, paytable){
+    const bombCount = syms.filter(s => s === "💣").length; if(bombCount>=3) return (paytable["💣"] && paytable["💣"][bombCount]) ? paytable["💣"][bombCount] : 0; let bestVal=0; for(let start=0; start<syms.length; start++){ if(syms[start]==="💣") continue; let base = (syms[start]==="🃏") ? null : syms[start]; let count=0; for(let i=start;i<syms.length;i++){ const s = syms[i]; if(s==="💣") break; if(!base && s !== "🃏") base = s; if(base){ if(s === base || s==="🃏") count++; else break; } } if(base && paytable[base]){ const table = paytable[base]; let val=0; if(count>=5) val = table[5]; else if(count>=4) val = table[4]; else if(count>=3) val = table[3]; if(val>bestVal) bestVal = val; } } return bestVal; }
+
+  updateUI(){
+    document.getElementById("slotScore").textContent = "合計スコア: " + GameState.totalScore;
+    document.getElementById("slotCredits").textContent = "クレジット（残り回数）: " + GameState.credits;
+    document.getElementById("betDisplay").textContent = `ベット: ${Math.min(GameState.credits, 5)} | 有効ライン: ${Math.min(GameState.credits, 5)}`;
+    const spinBtn = document.getElementById("spinBtn");
+    if(this.spinning) { spinBtn.textContent = "スピン中..."; spinBtn.disabled = true; spinBtn.style.opacity = "0.6"; }
+    else if(GameState.credits <= 0) { spinBtn.textContent = "クレジット不足"; spinBtn.disabled = true; spinBtn.style.opacity = "0.6"; }
+    else { spinBtn.textContent = "スピン!"; spinBtn.disabled = false; spinBtn.style.opacity = "1"; }
+    updateWeightsUI(); updateMultipliersUI();
+  }
+}
+
+// アニメーション表示関数
+function showWinAnimation(amount){
+  const el = document.getElementById("winAnim");
+  el.textContent = (typeof amount === "number" && amount > 0) ? `+${amount}` : `${amount}`;
+  el.style.color = "#4CAF50";
+  el.style.opacity = "1";
+  el.style.transform = "translate(-50%,-50%) scale(1.0)";
+  setTimeout(()=> { el.style.transform = "translate(-50%,-70%) scale(1.3)"; el.style.opacity = "0"; }, 80);
+  setTimeout(()=> { el.style.opacity = "0"; el.textContent = ""; el.style.color = "#ffeb3b"; }, 900);
+}
+function showBombAnimation(amount){
+  const el = document.getElementById("winAnim");
+  el.textContent = amount < 0 ? `${amount}!` : `爆発！`;
+  el.style.color = "#FF6B6B";
+  el.style.opacity = "1";
+  el.style.transform = "translate(-50%,-50%) scale(1.0)";
+  setTimeout(()=> { el.style.transform = "translate(-50%,-65%) scale(1.2)"; el.style.opacity = "0"; }, 50);
+  setTimeout(()=> { el.style.opacity = "0"; el.textContent = ""; el.style.color = "#ffeb3b"; }, 900);
+}
+function showLoseAnimation(){ const grid = document.getElementById("slotGridUI"); grid.classList.add("shake"); setTimeout(()=> grid.classList.remove("shake"), 480); }
+function showGameOverPanelIfNeeded(){ if(GameState.credits <= 0){ document.getElementById("spinBtn").disabled = true; if(GameState.totalScore >= 0) saveRanking(GameState.totalScore); document.getElementById("finalScore").textContent = `今回のスロットスコア: ${GameState.totalScore}`; updateRankingUI(); document.getElementById("gameOverPanel").style.display = "block"; } }
+
+document.getElementById("retryBtn").onclick = ()=>{
+  GameState.totalScore = 0; GameState.credits = 0; resetReelWeights(); resetLineMultipliers(); document.getElementById("puzzlePanel").style.display = "block"; document.getElementById("slotPanel").style.display = "none"; document.getElementById("gameOverPanel").style.display = "none"; document.getElementById("spinBtn").disabled = false; game.scene.start("PuzzleScene");
+};
+
+const config = { type: Phaser.AUTO, parent: 'phaser-root', width: 880, height: 640, backgroundColor: '#0b0b0c', scene: [PuzzleScene, SlotScene] };
+const game = new Phaser.Game(config);
+updateWeightsUI(); updateMultipliersUI(); updateRankingUI();
+</script>
+</body>
+</html>
